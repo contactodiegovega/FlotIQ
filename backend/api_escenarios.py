@@ -821,8 +821,7 @@ def modelos_disponibles():
     }
 
 
-@router.post("/simular")
-def simular(solicitud: SolicitudEscenario):
+def _simular_impl(solicitud: SolicitudEscenario):
     fecha = solicitud.fecha_consulta
     fecha_texto = fecha.isoformat()
 
@@ -1245,24 +1244,41 @@ def simular(solicitud: SolicitudEscenario):
             ),
         },
             "preparacion_anticipada": resultado.get(
-        "preparacion_anticipada"
-        ),
+                "preparacion_anticipada"
+            ),
     }
 
-    # Impedir solicitar demanda superior al limite
-    # verificado para esta fecha y escenario.
+def _simular_cacheado(
+    fecha_texto: str,
+    modelo: str,
+    cambio_demanda_pct: int,
+    dia_demanda: str,
+) -> dict:
+    """Cachea simulaciones identicas.
 
-    if solicitud.cambio_demanda_pct > 0:
+    El optimizador PuLP/CBC tarda varios segundos por escenario. El
+    frontend repite combinaciones al cambiar de pestana o al volver al
+    plan original, asi que memorizamos los resultados ya calculados.
+    """
 
-        maximo_viable = calcular_limite_comparable(
-            solicitud.fecha_consulta,
-            solicitud.modelo,
-            solicitud.dia_demanda,
+    return _simular_impl(
+        SolicitudEscenario(
+            fecha_consulta=date.fromisoformat(fecha_texto),
+            modelo=modelo,
+            cambio_demanda_pct=cambio_demanda_pct,
+            dia_demanda=dia_demanda,
         )
+    )
 
-        if solicitud.cambio_demanda_pct > maximo_viable:
-            solicitud = solicitud.model_copy(
-                update={
-                    "cambio_demanda_pct": maximo_viable
-                }
-            )
+
+_simular_cacheado = lru_cache(maxsize=16)(_simular_cacheado)
+
+
+@router.post("/simular")
+def simular(solicitud: SolicitudEscenario):
+    return _simular_cacheado(
+        solicitud.fecha_consulta.isoformat(),
+        solicitud.modelo,
+        solicitud.cambio_demanda_pct,
+        solicitud.dia_demanda,
+    )

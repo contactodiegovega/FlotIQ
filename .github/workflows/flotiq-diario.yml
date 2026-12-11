@@ -6,6 +6,17 @@ on:
     - cron: "17 10 * * *"
       timezone: "Europe/Madrid"
   workflow_dispatch:
+    inputs:
+      fecha:
+        description: "Fecha de consulta (YYYY-MM-DD). Vacío = hoy en Madrid"
+        required: false
+        type: string
+        default: ""
+      actualizar_demo:
+        description: "Regenerar los snapshots estáticos del portfolio"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -153,17 +164,25 @@ jobs:
       # 6. Validar archivos iniciales
       - name: Comprobar datos necesarios
         shell: bash
+        env:
+          FECHA_MANUAL: ${{ inputs.fecha }}
         run: |
-          FECHA=$(TZ=Europe/Madrid date +%F)
+          if [ -n "$FECHA_MANUAL" ]; then
+            FECHA="$FECHA_MANUAL"
+          else
+            FECHA=$(TZ=Europe/Madrid date +%F)
+          fi
+
           DIA_INICIO=$(TZ=Europe/Madrid date -d "$FECHA +1 day" +%F)
 
           echo "FECHA=$FECHA" >> "$GITHUB_ENV"
+          echo "SKIP_PIPELINE=0" >> "$GITHUB_ENV"
 
+          # Estos archivos son imprescindibles para cualquier ejecución.
           for archivo in \
             models/modelo_precio_hgb.joblib \
             data/processed/omie_ml_hourly.parquet \
-            data/processed/omie_precios_actualizados.parquet \
-            "data/processed/estado_baterias_${DIA_INICIO}.json"
+            data/processed/omie_precios_actualizados.parquet
           do
             if [ ! -s "$archivo" ]; then
               echo "::error::Falta el archivo: $archivo"
@@ -171,14 +190,32 @@ jobs:
             fi
           done
 
+          # La cadena de continuidad puede romperse si un día falla.
+          # En ese caso no bloqueamos el workflow: se omite la
+          # generación para no acumular ejecuciones rojas y se avisa.
+          ESTADO="data/processed/estado_baterias_${DIA_INICIO}.json"
+
+          if [ ! -s "$ESTADO" ]; then
+            echo "::warning::No existe $ESTADO. Se omite la generación diaria. Para reconstruir la cadena, lanza este workflow con una fecha anterior y vuelve a ejecutarlo avanzando día a día."
+            echo "SKIP_PIPELINE=1" >> "$GITHUB_ENV"
+          else
+            echo "Continuidad inicial encontrada: $ESTADO"
+          fi
+
           echo "Datos iniciales comprobados"
           echo "Fecha: $FECHA"
+          echo "Primer día: $DIA_INICIO"
 
       
       # 7. Ejecutar pipeline diario
       - name: Generar plan diario
         shell: bash
         run: |
+          if [ "${SKIP_PIPELINE:-0}" = "1" ]; then
+            echo "Generación omitida: falta el estado de continuidad."
+            exit 0
+          fi
+
           PLAN="data/processed/planificacion_ml_48h_${FECHA}.parquet"
 
           if [ -f "$PLAN" ]; then
@@ -196,6 +233,11 @@ jobs:
       - name: Validar planificacion
         shell: bash
         run: |
+          if [ "${SKIP_PIPELINE:-0}" = "1" ]; then
+            echo "Validación omitida: no se generó ningún plan."
+            exit 0
+          fi
+
           python - <<'PY'
           import json
           import os
@@ -298,7 +340,15 @@ jobs:
           )
           PY
 
-      # 9. Guardar resultados en GitHub
+      # 9. Regenerar snapshots estáticos para el portfolio
+      - name: Actualizar demo estática
+        if: ${{ inputs.actualizar_demo == true }}
+        shell: bash
+        run: |
+          python scripts/generar_snapshot_demo.py --max-planes 5
+          python scripts/generar_escenarios_demo.py
+
+      # 10. Guardar resultados en GitHub
       - name: Publicar resultados
         shell: bash
         run: |
@@ -316,6 +366,8 @@ jobs:
             data/processed/prediccion_ml_48h_emitida_*.json
             data/processed/prevision_operaciones_48h_emitida_*.parquet
             data/processed/prevision_operaciones_48h_emitida_*.json
+            frontend/src/data/demoPlan.json
+            frontend/public/demo
           )
 
           if [ ${#archivos[@]} -gt 0 ]; then

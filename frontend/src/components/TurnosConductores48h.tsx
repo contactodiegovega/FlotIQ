@@ -45,49 +45,105 @@ export default function TurnosConductores48h({
   useEffect(() => {
     const control = new AbortController();
 
-    setCargando(true);
-    setDatos(null);
-    setError('');
+    let cancelado = false;
+    let limite: ReturnType<typeof setTimeout> | undefined;
 
-    fetch(
-      `/api/48h/${fechaConsulta}/conductores`,
-      {
-        signal: control.signal,
-        cache: 'no-store',
-      }
-    )
-      .then(async (respuesta) => {
-        if (!respuesta.ok) {
-          const detalle = await respuesta.json().catch(() => null);
-          throw new Error(
-            detalle?.detail ||
+    async function leerRespuesta(
+      respuesta: Response
+    ): Promise<Respuesta> {
+      if (!respuesta.ok) {
+        const detalle = await respuesta
+          .json()
+          .catch(() => null);
+
+        throw new Error(
+          detalle?.detail ||
             `Error HTTP ${respuesta.status}`
-          );
-        }
+        );
+      }
 
-        return (await respuesta.json()) as Respuesta;
-      })
-      .then((resultado) => {
-        if (!control.signal.aborted) {
+      return (await respuesta.json()) as Respuesta;
+    }
+
+    async function cargar() {
+      try {
+        setCargando(true);
+        setError('');
+        setDatos(null);
+
+        limite = setTimeout(
+          () => control.abort(),
+          5000
+        );
+
+        // 1) Intento contra el backend en vivo.
+
+        const respuesta = await fetch(
+          `/api/48h/${fechaConsulta}/conductores`,
+          {
+            signal: control.signal,
+            cache: 'no-store',
+          }
+        );
+
+        const resultado = await leerRespuesta(respuesta);
+
+        if (!cancelado) {
           setDatos(resultado);
-        }
-      })
-      .catch((fallo: unknown) => {
-        if (!control.signal.aborted) {
-          setError(
-            fallo instanceof Error
-              ? fallo.message
-              : 'No se pudieron cargar los conductores.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!control.signal.aborted) {
           setCargando(false);
         }
-      });
 
-    return () => control.abort();
+        return;
+      } catch {
+        if (cancelado) return;
+      } finally {
+        if (limite) clearTimeout(limite);
+      }
+
+      // 2) Fallback a los turnos estáticos de demostración.
+
+      try {
+        const candidatos = [
+          `/demo/conductores/${fechaConsulta}.json`,
+          '/demo/conductores.json',
+        ];
+
+        for (const ruta of candidatos) {
+          const respuesta = await fetch(ruta, {
+            cache: 'force-cache',
+          });
+
+          if (!respuesta.ok) continue;
+
+          const resultado = await leerRespuesta(respuesta);
+
+          if (!cancelado) {
+            setDatos(resultado);
+            setCargando(false);
+          }
+
+          return;
+        }
+
+        throw new Error('sin snapshot');
+      } catch {
+        if (!cancelado) {
+          setError(
+            'No se pudieron cargar los conductores desde la API ' +
+              'ni desde la copia de demostración.'
+          );
+          setCargando(false);
+        }
+      }
+    }
+
+    cargar();
+
+    return () => {
+      cancelado = true;
+      if (limite) clearTimeout(limite);
+      control.abort();
+    };
   }, [fechaConsulta]);
 
   const turnos = useMemo(() => {
