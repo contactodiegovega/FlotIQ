@@ -74,11 +74,6 @@ export default function GenerarPlanificacion({
       }
     }
 
-    setEstado("pendiente");
-    setMensaje("");
-    setError("");
-    setRevision(0);
-
     consultarEstado();
 
     const intervalo = setInterval(consultarEstado, 5000);

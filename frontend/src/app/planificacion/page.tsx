@@ -3,7 +3,8 @@
 
 // FLOTIQ | PLANIFICACIÓN ENERGÉTICA SEMANAL
 
-import { useEffect, useState } from "react";import Link from "next/link";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import EstadoFlota from "../../components/EstadoFlota";
 import GenerarPlanificacion from "@/components/GenerarPlanificacion";
 
@@ -49,12 +50,16 @@ export default function PlanificacionPage() {
   const lunes = inicioSemana(fechaSeleccionada);
   const domingo = sumarDias(lunes, 6);
 
-    const [hoy, setHoy] = useState<Date | null>(null);
+  const [hoy, setHoy] = useState<Date | null>(null);
 
   useEffect(() => {
-    const fechaActual = new Date();
-    fechaActual.setHours(0, 0, 0, 0);
-    setHoy(fechaActual);
+    const cuadro = requestAnimationFrame(() => {
+      const fechaActual = new Date();
+      fechaActual.setHours(0, 0, 0, 0);
+      setHoy(fechaActual);
+    });
+
+    return () => cancelAnimationFrame(cuadro);
   }, []);
 
   const semanaFutura =
@@ -122,7 +127,7 @@ export default function PlanificacionPage() {
               id="fecha"
               type="date"
               value={fecha}
-              min={hoy ? fechaLocal(hoy) : undefined}
+                    min={hoy ? fechaLocal(hoy) : undefined}
               onChange={(e) => {
                 setFecha(e.target.value);
                 setPlanPreparado(false);

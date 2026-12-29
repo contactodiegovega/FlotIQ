@@ -6,9 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import GraficosEnergia48h from "@/components/GraficosEnergia48h";
 import TurnosConductores48h from "@/components/TurnosConductores48h";
 import ControlesEscenario48h from "@/components/ControlesEscenario48h";
+import demoPlanRaw from "@/data/demoPlan.json";
 
-const API =
-  "";
 
 type Vista =
   | "resumen"
@@ -75,6 +74,34 @@ type Datos = {
   flota: HoraFlota[];
   calendario: Calendario;
 };
+
+type DatosDemo = Datos & {
+  demo: {
+    fecha_consulta: string;
+    fechas_disponibles?: string[];
+    etiqueta: string;
+    aviso?: string;
+  };
+};
+
+const PLAN_DEMO = demoPlanRaw as unknown as DatosDemo;
+
+const DATOS_DEMO: Datos = {
+  resumen: PLAN_DEMO.resumen,
+  precios: PLAN_DEMO.precios,
+  flota: PLAN_DEMO.flota,
+  calendario: PLAN_DEMO.calendario,
+};
+
+const HAY_DEMO =
+  Array.isArray(PLAN_DEMO.calendario?.registros) &&
+  PLAN_DEMO.calendario.registros.length > 0;
+
+const FECHAS_DEMO =
+  PLAN_DEMO.demo.fechas_disponibles &&
+  PLAN_DEMO.demo.fechas_disponibles.length > 0
+    ? PLAN_DEMO.demo.fechas_disponibles
+    : [PLAN_DEMO.demo.fecha_consulta];
 
 type Tramo = {
   vehicle_id: string;
@@ -232,24 +259,6 @@ function agrupar(registros: Registro[]): Tramo[] {
   return salida;
 }
 
-async function pedir<T>(
-  ruta: string,
-  signal: AbortSignal
-): Promise<T> {
-  const respuesta = await fetch(`${API}${ruta}`, {
-    signal,
-    cache: "no-store",
-  });
-
-  if (!respuesta.ok) {
-    throw new Error(
-      `La API ha respondido con error ${respuesta.status}: ${ruta}`
-    );
-  }
-
-  return (await respuesta.json()) as T;
-}
-
 function Tarjeta({
   etiqueta,
   valor,
@@ -281,66 +290,66 @@ function Tarjeta({
 export default function DashboardPage() {
   const [vista, setVista] = useState<Vista>("resumen");
 
-  const [fechas, setFechas] = useState<string[]>([]);
-  const [fechaConsulta, setFechaConsulta] = useState("");
+  useEffect(() => {
+    const parametros = new URLSearchParams(window.location.search);
+    const seccion = parametros.get("seccion");
+    const seleccion = vistas.find((item) => item.id === seccion);
+    const timer = window.setTimeout(() => {
+      if (seleccion) setVista(seleccion.id);
+      if (seccion === "escenarios") {
+        document.getElementById("simulador")?.scrollIntoView();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const [fechas] = useState<string[]>(
+    HAY_DEMO ? FECHAS_DEMO : []
+  );
+  const [fechaConsulta, setFechaConsulta] = useState(
+    HAY_DEMO ? PLAN_DEMO.demo.fecha_consulta : ""
+  );
   const [fechaHistorial, setFechaHistorial] = useState('');
   const [errorHistorial, setErrorHistorial] = useState(false);
 
-  const [datos, setDatos] = useState<Datos | null>(null);
+  const [datos, setDatos] = useState<Datos | null>(
+    HAY_DEMO ? DATOS_DEMO : null
+  );
 
-  const [dia, setDia] = useState("");
-  const [vehiculo, setVehiculo] = useState("V001");
+  const [dia, setDia] = useState(
+    HAY_DEMO ? PLAN_DEMO.calendario.dias[0] || "" : ""
+  );
+  const [vehiculo, setVehiculo] = useState(
+    HAY_DEMO
+      ? PLAN_DEMO.calendario.vehiculos[0] || "V001"
+      : "V001"
+  );
   const [busqueda, setBusqueda] = useState("");
-  const [cargador, setCargador] = useState("C01");
+  const [cargador, setCargador] = useState(
+    HAY_DEMO
+      ? PLAN_DEMO.calendario.cargadores[0] || "C01"
+      : "C01"
+  );
   const [hora, setHora] = useState("");
 
-  const [cargando, setCargando] = useState(true);
+  const [cargando, setCargando] = useState(!HAY_DEMO);
   const [error, setError] = useState("");
 
+  const [fuente, setFuente] = useState<"demo" | "api">(
+    HAY_DEMO ? "demo" : "api"
+  );
+
   const [planActivo, setPlanActivo] = useState(
-    "Plan original · HistGradientBoosting"
+    HAY_DEMO
+      ? "Plan de demostración · HistGradientBoosting"
+      : "Plan original · HistGradientBoosting"
   );
 
   const [recargaOriginal, setRecargaOriginal] =
     useState(0);
 
-  const [simulando, setSimulando] = useState(false);
-
   // ------------------------------------------
-  // CARGAR FECHAS DISPONIBLES
-  // ------------------------------------------
-
-  useEffect(() => {
-    const control = new AbortController();
-
-    pedir<{ fechas: string[] }>(
-      "/api/48h/disponibles",
-      control.signal
-    )
-      .then((respuesta) => {
-        if (control.signal.aborted) return;
-
-        setFechas(respuesta.fechas);
-        setFechaConsulta(
-          respuesta.fechas[0] || ""
-        );
-
-        if (!respuesta.fechas.length) {
-          setCargando(false);
-        }
-      })
-      .catch((fallo: Error) => {
-        if (!control.signal.aborted) {
-          setError(fallo.message);
-          setCargando(false);
-        }
-      });
-
-    return () => control.abort();
-  }, []);
-
-  // ------------------------------------------
-  // CARGAR PLAN ORIGINAL
+  // CARGAR PLAN HISTÓRICO ESTÁTICO
   // ------------------------------------------
 
   useEffect(() => {
@@ -348,69 +357,74 @@ export default function DashboardPage() {
 
     const control = new AbortController();
 
-    setCargando(true);
-    setError("");
+    function aplicarPlan(
+      plan: Datos,
+      origen: "demo" | "api",
+      etiqueta: string
+    ) {
+      setDatos(plan);
+      setFuente(origen);
+      setPlanActivo(etiqueta);
 
-    Promise.all([
-      pedir<Resumen>(
-        `/api/48h/${fechaConsulta}/resumen`,
-        control.signal
-      ),
+      setDia((actual) =>
+        plan.calendario.dias.includes(actual)
+          ? actual
+          : plan.calendario.dias[0] || ""
+      );
 
-      pedir<{ registros: Precio[] }>(
-        `/api/48h/${fechaConsulta}/precios`,
-        control.signal
-      ),
+      setVehiculo((actual) =>
+        plan.calendario.vehiculos.includes(actual)
+          ? actual
+          : plan.calendario.vehiculos[0] || "V001"
+      );
 
-      pedir<{ registros: HoraFlota[] }>(
-        `/api/48h/${fechaConsulta}/flota`,
-        control.signal
-      ),
+      setCargador((actual) =>
+        plan.calendario.cargadores.includes(actual)
+          ? actual
+          : plan.calendario.cargadores[0] || "C01"
+      );
 
-      pedir<Calendario>(
-        `/api/48h/${fechaConsulta}/calendario`,
-        control.signal
-      ),
-    ])
-      .then(
-        ([resumen, precios, flota, calendario]) => {
+      setHora("");
+    }
+
+    (async () => {
+      try {
+        if (fechaConsulta === PLAN_DEMO.demo.fecha_consulta) {
+          aplicarPlan(DATOS_DEMO, "demo", "Plan de demostración · HistGradientBoosting");
+        } else {
+          const respuesta = await fetch(
+            `/demo/planes/${fechaConsulta}.json`,
+            {
+              cache: "force-cache",
+              signal: AbortSignal.any([control.signal, AbortSignal.timeout(10000)]),
+            }
+          );
+
+          if (!respuesta.ok) {
+            throw new Error("sin snapshot");
+          }
+
+          const plan = (await respuesta.json()) as Datos;
+
           if (control.signal.aborted) return;
 
-          setDatos({
-            resumen,
-            precios: precios.registros,
-            flota: flota.registros,
-            calendario,
-          });
-
-          setPlanActivo(
-            "Plan original · HistGradientBoosting"
+          aplicarPlan(
+            plan,
+            "demo",
+            `Plan de demostración · ${fechaConsulta}`
           );
-
-          setDia(calendario.dias[0] || "");
-
-          setVehiculo(
-            calendario.vehiculos[0] || "V001"
-          );
-
-          setCargador(
-            calendario.cargadores[0] || "C01"
-          );
-
-          setHora("");
         }
-      )
-      .catch((fallo: Error) => {
+        setError("");
+      } catch {
         if (!control.signal.aborted) {
-          setDatos(null);
-          setError(fallo.message);
+          setError("No se ha podido cargar el snapshot histórico seleccionado.");
         }
-      })
-      .finally(() => {
+      } finally {
         if (!control.signal.aborted) {
           setCargando(false);
         }
-      });
+      }
+    })();
 
     return () => control.abort();
   }, [fechaConsulta, recargaOriginal]);
@@ -606,6 +620,24 @@ export default function DashboardPage() {
 
       <div className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
 
+        {/* AVISO DE DEMOSTRACIÓN */}
+
+        {fuente === "demo" && (
+          <div className="mb-6 rounded-2xl border border-violet-200 bg-violet-50 px-5 py-4 text-sm">
+            <p className="font-bold text-violet-900">
+              Demostración histórica · planificación simulada
+            </p>
+
+            <p className="mt-1 leading-6 text-violet-800">
+              Se muestra la última planificación generada por el motor
+              real de FLOTIQ, servida como snapshot estático para que el
+              portfolio funcione sin depender del backend. Precios ML,
+              operaciones y baterías son estimaciones, no resultados
+              reales.
+            </p>
+          </div>
+        )}
+
         {/* TITULO Y FECHAS */}
 
         <div className="flex flex-wrap items-end justify-between gap-5">
@@ -629,9 +661,11 @@ export default function DashboardPage() {
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
 
             <p className="text-xs font-bold uppercase tracking-wide text-violet-600">
-              {fechaConsulta === fechas[0]
-                ? 'Plan vigente'
-                : 'Plan histórico'}
+              {fuente === "demo"
+                ? "Plan de demostración"
+                : fechaConsulta === fechas[0]
+                  ? 'Plan vigente'
+                  : 'Plan histórico'}
             </p>
 
             <p className="mt-2 text-lg font-bold text-slate-900">
@@ -652,13 +686,12 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setFechaConsulta(fechas[0]);
-                    setDatos(null);
                     setCargando(true);
+                    setFechaConsulta(fechas[0]);
                   }}
                   className="mt-3 text-sm font-semibold text-violet-700 hover:underline"
                 >
-                  ← Volver al plan vigente
+                  ← Volver al plan principal
                 </button>
               )}
 
@@ -694,9 +727,10 @@ export default function DashboardPage() {
                       }
 
                       setErrorHistorial(false);
-                      setFechaConsulta(fechaHistorial);
-                      setDatos(null);
-                      setCargando(true);
+                      if (fechaHistorial !== fechaConsulta) {
+                        setCargando(true);
+                        setFechaConsulta(fechaHistorial);
+                      }
                     }}
                     className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700"
                   >
@@ -721,9 +755,10 @@ export default function DashboardPage() {
         <ControlesEscenario48h
           fechaConsulta={fechaConsulta}
           planActivo={planActivo}
-          deshabilitado={cargando}
-          onEstadoCalculo={setSimulando}
+          deshabilitado={cargando && !datos}
+          onEstadoCalculo={() => {}}
           onRestablecer={() => {
+            setCargando(true);
             setRecargaOriginal(
               (actual) => actual + 1
             );
@@ -811,13 +846,12 @@ export default function DashboardPage() {
             </p>
 
             <p className="mt-2">
-              Comprueba que FastAPI esté
-              ejecutándose en el puerto 8000.
+              Se conserva la última planificación disponible.
             </p>
           </div>
         )}
 
-        {cargando && !error && (
+        {cargando && !error && !datos && (
           <p className="mt-6 rounded-2xl border border-slate-200 bg-white p-8 text-slate-500">
             Cargando la planificación de FLOTIQ...
           </p>
@@ -825,6 +859,7 @@ export default function DashboardPage() {
 
         {!cargando &&
           !error &&
+          !datos &&
           fechas.length === 0 && (
             <p className="mt-6 rounded-2xl bg-white p-8 text-slate-600">
               Todavía no hay planificaciones
@@ -832,7 +867,7 @@ export default function DashboardPage() {
             </p>
           )}
 
-        {datos && !cargando && !error && (
+        {datos && (
           <>
 
             {/* INFORMACION DEL PLAN */}
@@ -861,8 +896,9 @@ export default function DashboardPage() {
               </div>
 
               <span className="rounded-full border border-violet-200 bg-white px-3 py-2 text-xs font-semibold text-violet-800">
-                Escenario simulado ·
-                No son turnos confirmados
+                {cargando
+                  ? "Actualizando planificación…"
+                  : "Escenario simulado · No son turnos confirmados"}
               </span>
 
             </div>
