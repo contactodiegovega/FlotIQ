@@ -19,17 +19,6 @@ const nextConfig: NextConfig = {
     },
   },
 
-  async redirects() {
-    return [
-      { source: "/flota", destination: "/dashboard?seccion=vehiculos", permanent: false },
-      { source: "/recargas", destination: "/dashboard?seccion=vehiculos", permanent: false },
-      { source: "/cargadores", destination: "/dashboard?seccion=cargadores", permanent: false },
-      { source: "/resultados", destination: "/dashboard?seccion=energia", permanent: false },
-      { source: "/escenarios", destination: "/dashboard?seccion=escenarios", permanent: false },
-      { source: "/planificacion", destination: "/dashboard?seccion=resumen", permanent: false },
-    ];
-  },
-
   async rewrites() {
     return [
       {
