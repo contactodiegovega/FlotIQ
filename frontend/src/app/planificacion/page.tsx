@@ -52,9 +52,12 @@ export default function PlanificacionPage() {
     const [hoy, setHoy] = useState<Date | null>(null);
 
   useEffect(() => {
-    const fechaActual = new Date();
-    fechaActual.setHours(0, 0, 0, 0);
-    setHoy(fechaActual);
+    const cuadro = requestAnimationFrame(() => {
+      const fechaActual = new Date();
+      fechaActual.setHours(0, 0, 0, 0);
+      setHoy(fechaActual);
+    });
+    return () => cancelAnimationFrame(cuadro);
   }, []);
 
   const semanaFutura =

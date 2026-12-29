@@ -102,11 +102,11 @@ export default function CalendarioOperativo48h({
   useEffect(() => {
     const control = new AbortController();
 
-    setCargando(true);
-    setError('');
-    setDatos(null);
-
-    fetch(
+    const inicio = setTimeout(() => {
+      setCargando(true);
+      setError('');
+      setDatos(null);
+      fetch(
       `/api/48h/${fechaConsulta}/calendario`,
       { signal: control.signal }
     )
@@ -138,8 +138,9 @@ export default function CalendarioOperativo48h({
           setCargando(false);
         }
       });
+    }, 0);
 
-    return () => control.abort();
+    return () => { clearTimeout(inicio); control.abort(); };
   }, [fechaConsulta]);
 
   if (cargando) {

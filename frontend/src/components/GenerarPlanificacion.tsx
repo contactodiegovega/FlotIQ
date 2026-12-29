@@ -74,17 +74,19 @@ export default function GenerarPlanificacion({
       }
     }
 
-    setEstado("pendiente");
-    setMensaje("");
-    setError("");
-    setRevision(0);
-
-    consultarEstado();
+    const inicio = setTimeout(() => {
+      setEstado("pendiente");
+      setMensaje("");
+      setError("");
+      setRevision(0);
+      consultarEstado();
+    }, 0);
 
     const intervalo = setInterval(consultarEstado, 5000);
 
     return () => {
       cancelado = true;
+      clearTimeout(inicio);
       clearInterval(intervalo);
     };
   }, [semana]);

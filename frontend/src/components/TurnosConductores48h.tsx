@@ -45,49 +45,72 @@ export default function TurnosConductores48h({
   useEffect(() => {
     const control = new AbortController();
 
-    setCargando(true);
-    setDatos(null);
-    setError('');
+    let cancelado = false;
+    let limite: ReturnType<typeof setTimeout> | undefined;
 
-    fetch(
-      `/api/48h/${fechaConsulta}/conductores`,
-      {
-        signal: control.signal,
-        cache: 'no-store',
-      }
-    )
-      .then(async (respuesta) => {
-        if (!respuesta.ok) {
-          const detalle = await respuesta.json().catch(() => null);
-          throw new Error(
-            detalle?.detail ||
+    async function leerRespuesta(
+      respuesta: Response
+    ): Promise<Respuesta> {
+      if (!respuesta.ok) {
+        const detalle = await respuesta
+          .json()
+          .catch(() => null);
+
+        throw new Error(
+          detalle?.detail ||
             `Error HTTP ${respuesta.status}`
-          );
+        );
+      }
+
+      return (await respuesta.json()) as Respuesta;
+    }
+
+    async function cargar() {
+      try {
+        setCargando(true);
+        setError('');
+        setDatos(null);
+        limite = setTimeout(() => control.abort(), 10000);
+        const candidatos = [`/demo/conductores/${fechaConsulta}.json`];
+
+        for (const ruta of candidatos) {
+          const respuesta = await fetch(ruta, {
+            cache: 'force-cache',
+            signal: control.signal,
+          });
+
+          if (!respuesta.ok) continue;
+
+          const resultado = await leerRespuesta(respuesta);
+
+          if (!cancelado) {
+            setDatos(resultado);
+            setCargando(false);
+          }
+
+          return;
         }
 
-        return (await respuesta.json()) as Respuesta;
-      })
-      .then((resultado) => {
-        if (!control.signal.aborted) {
-          setDatos(resultado);
-        }
-      })
-      .catch((fallo: unknown) => {
-        if (!control.signal.aborted) {
+        throw new Error('sin snapshot');
+      } catch {
+        if (!cancelado) {
           setError(
-            fallo instanceof Error
-              ? fallo.message
-              : 'No se pudieron cargar los conductores.'
+            'No se pudieron cargar los turnos de demostración para esta fecha.'
           );
-        }
-      })
-      .finally(() => {
-        if (!control.signal.aborted) {
           setCargando(false);
         }
-      });
+      } finally {
+        if (limite) clearTimeout(limite);
+      }
+    }
 
-    return () => control.abort();
+    cargar();
+
+    return () => {
+      cancelado = true;
+      if (limite) clearTimeout(limite);
+      control.abort();
+    };
   }, [fechaConsulta]);
 
   const turnos = useMemo(() => {
