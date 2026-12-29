@@ -70,47 +70,13 @@ export default function TurnosConductores48h({
         setCargando(true);
         setError('');
         setDatos(null);
-
-        limite = setTimeout(
-          () => control.abort(),
-          5000
-        );
-
-        // 1) Intento contra el backend en vivo.
-
-        const respuesta = await fetch(
-          `/api/48h/${fechaConsulta}/conductores`,
-          {
-            signal: control.signal,
-            cache: 'no-store',
-          }
-        );
-
-        const resultado = await leerRespuesta(respuesta);
-
-        if (!cancelado) {
-          setDatos(resultado);
-          setCargando(false);
-        }
-
-        return;
-      } catch {
-        if (cancelado) return;
-      } finally {
-        if (limite) clearTimeout(limite);
-      }
-
-      // 2) Fallback a los turnos estáticos de demostración.
-
-      try {
-        const candidatos = [
-          `/demo/conductores/${fechaConsulta}.json`,
-          '/demo/conductores.json',
-        ];
+        limite = setTimeout(() => control.abort(), 10000);
+        const candidatos = [`/demo/conductores/${fechaConsulta}.json`];
 
         for (const ruta of candidatos) {
           const respuesta = await fetch(ruta, {
             cache: 'force-cache',
+            signal: control.signal,
           });
 
           if (!respuesta.ok) continue;
@@ -129,11 +95,12 @@ export default function TurnosConductores48h({
       } catch {
         if (!cancelado) {
           setError(
-            'No se pudieron cargar los conductores desde la API ' +
-              'ni desde la copia de demostración.'
+            'No se pudieron cargar los turnos de demostración para esta fecha.'
           );
           setCargando(false);
         }
+      } finally {
+        if (limite) clearTimeout(limite);
       }
     }
 

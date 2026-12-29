@@ -8,8 +8,6 @@ import TurnosConductores48h from "@/components/TurnosConductores48h";
 import ControlesEscenario48h from "@/components/ControlesEscenario48h";
 import demoPlanRaw from "@/data/demoPlan.json";
 
-const API =
-  "";
 
 type Vista =
   | "resumen"
@@ -261,47 +259,6 @@ function agrupar(registros: Registro[]): Tramo[] {
   return salida;
 }
 
-async function pedir<T>(
-  ruta: string,
-  signal: AbortSignal,
-  ms = 6000
-): Promise<T> {
-  const control = new AbortController();
-
-  const propagar = () => control.abort();
-
-  if (signal.aborted) {
-    control.abort();
-  } else {
-    signal.addEventListener("abort", propagar, {
-      once: true,
-    });
-  }
-
-  const temporizador = setTimeout(
-    () => control.abort(),
-    ms
-  );
-
-  try {
-    const respuesta = await fetch(`${API}${ruta}`, {
-      signal: control.signal,
-      cache: "no-store",
-    });
-
-    if (!respuesta.ok) {
-      throw new Error(
-        `La API ha respondido con error ${respuesta.status}: ${ruta}`
-      );
-    }
-
-    return (await respuesta.json()) as T;
-  } finally {
-    clearTimeout(temporizador);
-    signal.removeEventListener("abort", propagar);
-  }
-}
-
 function Tarjeta({
   etiqueta,
   valor,
@@ -333,7 +290,20 @@ function Tarjeta({
 export default function DashboardPage() {
   const [vista, setVista] = useState<Vista>("resumen");
 
-  const [fechas, setFechas] = useState<string[]>(
+  useEffect(() => {
+    const parametros = new URLSearchParams(window.location.search);
+    const seccion = parametros.get("seccion");
+    const seleccion = vistas.find((item) => item.id === seccion);
+    const timer = window.setTimeout(() => {
+      if (seleccion) setVista(seleccion.id);
+      if (seccion === "escenarios") {
+        document.getElementById("simulador")?.scrollIntoView();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const [fechas] = useState<string[]>(
     HAY_DEMO ? FECHAS_DEMO : []
   );
   const [fechaConsulta, setFechaConsulta] = useState(
@@ -379,42 +349,7 @@ export default function DashboardPage() {
     useState(0);
 
   // ------------------------------------------
-  // FECHAS DISPONIBLES
-  // ------------------------------------------
-
-  useEffect(() => {
-    const control = new AbortController();
-
-    pedir<{ fechas: string[] }>(
-      "/api/48h/disponibles",
-      control.signal,
-      5000
-    )
-      .then((respuesta) => {
-        if (
-          control.signal.aborted ||
-          !respuesta.fechas.length
-        ) {
-          return;
-        }
-
-        setFechas(respuesta.fechas);
-
-        setFechaConsulta((actual) =>
-          respuesta.fechas.includes(actual)
-            ? actual
-            : respuesta.fechas[0]
-        );
-      })
-      .catch(() => {
-        // Sin backend se mantiene el historial estático de demo.
-      });
-
-    return () => control.abort();
-  }, []);
-
-  // ------------------------------------------
-  // CARGAR PLAN (API con fallback estático)
+  // CARGAR PLAN HISTÓRICO ESTÁTICO
   // ------------------------------------------
 
   useEffect(() => {
@@ -454,50 +389,14 @@ export default function DashboardPage() {
 
     (async () => {
       try {
-        const [resumen, precios, flota, calendario] =
-          await Promise.all([
-            pedir<Resumen>(
-              `/api/48h/${fechaConsulta}/resumen`,
-              control.signal
-            ),
-
-            pedir<{ registros: Precio[] }>(
-              `/api/48h/${fechaConsulta}/precios`,
-              control.signal
-            ),
-
-            pedir<{ registros: HoraFlota[] }>(
-              `/api/48h/${fechaConsulta}/flota`,
-              control.signal
-            ),
-
-            pedir<Calendario>(
-              `/api/48h/${fechaConsulta}/calendario`,
-              control.signal
-            ),
-          ]);
-
-        if (control.signal.aborted) return;
-
-        aplicarPlan(
-          {
-            resumen,
-            precios: precios.registros,
-            flota: flota.registros,
-            calendario,
-          },
-          "api",
-          "Plan original · HistGradientBoosting"
-        );
-      } catch {
-        if (control.signal.aborted) return;
-
-        try {
+        if (fechaConsulta === PLAN_DEMO.demo.fecha_consulta) {
+          aplicarPlan(DATOS_DEMO, "demo", "Plan de demostración · HistGradientBoosting");
+        } else {
           const respuesta = await fetch(
             `/demo/planes/${fechaConsulta}.json`,
             {
               cache: "force-cache",
-              signal: control.signal,
+              signal: AbortSignal.any([control.signal, AbortSignal.timeout(10000)]),
             }
           );
 
@@ -514,13 +413,11 @@ export default function DashboardPage() {
             "demo",
             `Plan de demostración · ${fechaConsulta}`
           );
-        } catch {
-          if (!control.signal.aborted && !HAY_DEMO) {
-            setError(
-              "No se ha podido cargar la planificación desde la API " +
-                "ni desde la copia de demostración."
-            );
-          }
+        }
+        setError("");
+      } catch {
+        if (!control.signal.aborted) {
+          setError("No se ha podido cargar el snapshot histórico seleccionado.");
         }
       } finally {
         if (!control.signal.aborted) {
@@ -728,7 +625,7 @@ export default function DashboardPage() {
         {fuente === "demo" && (
           <div className="mb-6 rounded-2xl border border-violet-200 bg-violet-50 px-5 py-4 text-sm">
             <p className="font-bold text-violet-900">
-              Entorno de demostración · planificación simulada
+              Demostración histórica · planificación simulada
             </p>
 
             <p className="mt-1 leading-6 text-violet-800">
@@ -794,7 +691,7 @@ export default function DashboardPage() {
                   }}
                   className="mt-3 text-sm font-semibold text-violet-700 hover:underline"
                 >
-                  ← Volver al plan vigente
+                  ← Volver al plan principal
                 </button>
               )}
 
@@ -830,8 +727,10 @@ export default function DashboardPage() {
                       }
 
                       setErrorHistorial(false);
-                      setCargando(true);
-                      setFechaConsulta(fechaHistorial);
+                      if (fechaHistorial !== fechaConsulta) {
+                        setCargando(true);
+                        setFechaConsulta(fechaHistorial);
+                      }
                     }}
                     className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700"
                   >
@@ -857,7 +756,6 @@ export default function DashboardPage() {
           fechaConsulta={fechaConsulta}
           planActivo={planActivo}
           deshabilitado={cargando && !datos}
-          modoDemo={fuente === "demo"}
           onEstadoCalculo={() => {}}
           onRestablecer={() => {
             setCargando(true);
@@ -948,8 +846,7 @@ export default function DashboardPage() {
             </p>
 
             <p className="mt-2">
-              Comprueba que FastAPI esté
-              ejecutándose en el puerto 8000.
+              Se conserva la última planificación disponible.
             </p>
           </div>
         )}
@@ -970,7 +867,7 @@ export default function DashboardPage() {
             </p>
           )}
 
-        {datos && !error && (
+        {datos && (
           <>
 
             {/* INFORMACION DEL PLAN */}

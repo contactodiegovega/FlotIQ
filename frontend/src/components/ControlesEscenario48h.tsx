@@ -78,7 +78,6 @@ type Props = {
   fechaConsulta: string;
   planActivo: string;
   deshabilitado: boolean;
-  modoDemo: boolean;
   onEstadoCalculo: (activo: boolean) => void;
   onRestablecer: () => void;
   onAplicar: (plan: Respuesta, descripcion: string) => void;
@@ -106,11 +105,12 @@ export default function ControlesEscenario48h({
   fechaConsulta,
   planActivo,
   deshabilitado,
-  modoDemo,
   onEstadoCalculo,
   onRestablecer,
   onAplicar,
 }: Props) {
+  const [modoDemo, setModoDemo] = useState(true);
+  const [fechaEscenarios, setFechaEscenarios] = useState("");
   const [modelo, setModelo] = useState<Modelo>("hgb");
   const [diaDemanda, setDiaDemanda] = useState<DiaDemanda>("ambos");
   const [demanda, setDemanda] = useState(0);
@@ -136,7 +136,7 @@ export default function ControlesEscenario48h({
     const control = new AbortController();
 
     fetch(`${API}/api/escenarios/modelos`, {
-      signal: control.signal,
+      signal: AbortSignal.any([control.signal, AbortSignal.timeout(10000)]),
     })
       .then((respuesta) => respuesta.json())
       .then(
@@ -174,7 +174,7 @@ export default function ControlesEscenario48h({
     const control = new AbortController();
 
     fetch("/demo/escenarios/index.json", {
-      signal: control.signal,
+      signal: AbortSignal.any([control.signal, AbortSignal.timeout(10000)]),
       cache: "force-cache",
     })
       .then(async (respuesta) => {
@@ -184,12 +184,14 @@ export default function ControlesEscenario48h({
 
         return (await respuesta.json()) as {
           escenarios?: EscenarioDemo[];
+          fecha_consulta: string;
         };
       })
       .then((datos) => {
         if (control.signal.aborted) return;
 
         const lista = datos.escenarios || [];
+        setFechaEscenarios(datos.fecha_consulta);
 
         setEscenariosDemo(lista);
 
@@ -295,6 +297,10 @@ export default function ControlesEscenario48h({
 
     try {
       if (modoDemo) {
+        if (fechaConsulta !== fechaEscenarios) {
+          setMensaje(`Los escenarios precalculados corresponden a ${fechaEscenarios}, no a la fecha seleccionada.`);
+          return;
+        }
         const escenario = escenariosDemo?.find(
           (e) =>
             e.modelo === modelo &&
@@ -312,6 +318,7 @@ export default function ControlesEscenario48h({
 
         const respuesta = await fetch(escenario.archivo, {
           cache: "force-cache",
+          signal: AbortSignal.timeout(10000),
         });
 
         if (!respuesta.ok) {
@@ -328,6 +335,7 @@ export default function ControlesEscenario48h({
         `${API}/api/escenarios/simular`,
         {
           method: "POST",
+          signal: AbortSignal.timeout(120000),
           headers: {
             "Content-Type": "application/json",
           },
@@ -351,7 +359,7 @@ export default function ControlesEscenario48h({
 
       onAplicar(
         plan,
-        `${nombres[modelo]} · ${nombreDia[diaDemanda]} · ` +
+        `Cálculo en directo · ${nombres[modelo]} · ${nombreDia[diaDemanda]} · ` +
           `${porcentaje(aplicado)} demanda`
       );
     } catch {
@@ -374,7 +382,14 @@ export default function ControlesEscenario48h({
     (modoDemo && escenariosDemo !== null && !opcionesDemo.length);
 
   return (
-    <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
+    <section id="simulador" className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
+      <label className="mb-4 block text-sm font-semibold text-slate-700">
+        Modo del simulador
+        <select value={modoDemo ? "demo" : "directo"} disabled={simulando} onChange={(e) => { setModoDemo(e.target.value === "demo"); setMensaje(""); }} className="ml-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <option value="demo">Demostración precalculada</option>
+          <option value="directo">Cálculo en directo</option>
+        </select>
+      </label>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">
@@ -536,7 +551,7 @@ export default function ControlesEscenario48h({
           className="rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {simulando
-            ? "Cargando escenario…"
+            ? modoDemo ? "Cargando escenario…" : "Calculando en directo (máximo 2 minutos)…"
             : "Aplicar simulación"}
         </button>
 
